@@ -2,33 +2,49 @@ name: Build APK
 
 on:
   push:
-    branches: [main, master]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project zip
+        run: |
+          unzip -q KASIRKU-final.zip -d project
+          SETTINGS=$(find project -maxdepth 4 \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -1)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle tidak ditemukan di dalam zip. Isi zip:"
+            find project -maxdepth 3
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "Proyek ditemukan di: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      # Android SDK dan lisensinya sudah ada di runner, tidak perlu setup-android.
-      # Proyek tidak menyertakan gradlew, jadi Gradle dipasang langsung.
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
       - name: Build APK debug
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle :app:assembleDebug --stacktrace
 
-      - name: Unggah APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KASIRKU-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          
