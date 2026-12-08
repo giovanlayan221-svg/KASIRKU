@@ -1,5 +1,4 @@
-
-name: Kasirku Android CI/CD
+name: Android CI
 
 on:
   push:
@@ -9,159 +8,120 @@ on:
   workflow_dispatch:
     inputs:
       run_instrumented:
-        description: "Jalankan pengujian emulator Android"
+        description: "Jalankan uji androidTest di emulator (lebih lama)"
         type: boolean
         default: false
 
-permissions:
-  contents: read
-
 concurrency:
-  group: kasirku-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Test dan Build APK
+    name: Unit test dan APK debug
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
         with:
-          gradle-version: "8.9"
+          packages: ""   # SDK sudah terpasang di runner; paket bawaan 'tools' sudah tidak ada dan membuat gagal
 
-      - name: Check Gradle
-        run: gradle --version
+      # Folder proyek tidak menyertakan gradlew, jadi Gradle dipasang langsung (versi sama dengan wrapper).
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
 
-      - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest --stacktrace --no-daemon
+      - name: Unit test
+        run: gradle :app:testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+      - name: Build APK debug
+        run: gradle :app:assembleDebug --stacktrace
 
-      - name: Upload Debug APK
+      - name: Unggah APK debug
         uses: actions/upload-artifact@v4
         with:
           name: kasirku-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 14
 
-      - name: Upload Test Reports
-        if: always()
+      - name: Unggah laporan tes jika gagal
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: kasirku-test-reports
+          name: laporan-tes
           path: app/build/reports/tests/
-          if-no-files-found: ignore
-          retention-days: 7
 
   instrumented:
-    name: Android Emulator Testing
+    name: Uji androidTest (emulator)
     if: github.event_name == 'workflow_dispatch' && inputs.run_instrumented
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          java-version: 17
+      - uses: android-actions/setup-android@v3
         with:
-          gradle-version: "8.9"
+          packages: ""   # SDK sudah terpasang di runner; paket bawaan 'tools' sudah tidak ada dan membuat gagal
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
 
-      - name: Enable KVM
+      - name: Aktifkan KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run Android Tests
+      - name: Jalankan androidTest
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
           arch: x86_64
           profile: pixel_5
-          script: gradle :app:connectedDebugAndroidTest --stacktrace --no-daemon
+          script: gradle :app:connectedDebugAndroidTest --stacktrace
 
-      - name: Upload Emulator Reports
+      - name: Unggah laporan androidTest
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kasirku-emulator-reports
+          name: laporan-androidtest
           path: app/build/reports/androidTests/
-          if-no-files-found: ignore
-          retention-days: 7
 
   release:
-    name: Build Signed Release APK
+    name: APK release bertanda tangan
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
     permissions:
       contents: write
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          java-version: 17
+      - uses: android-actions/setup-android@v3
         with:
-          gradle-version: "8.9"
+          packages: ""   # SDK sudah terpasang di runner; paket bawaan 'tools' sudah tidak ada dan membuat gagal
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
 
-      - name: Check Signing Secrets
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          test -n "$SIGNING_KEY" || (echo "SIGNING_KEY missing" && exit 1)
-          test -n "$KEY_ALIAS" || (echo "KEY_ALIAS missing" && exit 1)
-          test -n "$KEYSTORE_PASSWORD" || (echo "KEYSTORE_PASSWORD missing" && exit 1)
-          test -n "$KEY_PASSWORD" || (echo "KEY_PASSWORD missing" && exit 1)
+      - name: Build APK release
+        run: gradle :app:assembleRelease --stacktrace
 
-      - name: Build Release APK
-        run: gradle :app:assembleRelease --stacktrace --no-daemon
-
-      - name: Sign Release APK
+      - name: Tanda tangani APK
         id: sign
         uses: r0adkll/sign-android-release@v1
         with:
@@ -173,7 +133,7 @@ jobs:
         env:
           BUILD_TOOLS_VERSION: "34.0.0"
 
-      - name: Publish GitHub Release
+      - name: Buat GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.sign.outputs.signedReleaseFile }}
